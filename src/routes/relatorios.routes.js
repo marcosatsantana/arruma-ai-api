@@ -1,5 +1,6 @@
 const { Router } = require('express');
 const RelatoriosController = require('../controllers/relatorios.controller');
+const RelatoriosGerenciaisController = require('../controllers/relatorios_gerenciais.controller');
 const ensureAuthenticated = require('../middlewares/ensure.authenticated');
 const ensureAdmin = require('../middlewares/ensure.admin');
 
@@ -588,5 +589,395 @@ relatoriosRoutes.get('/os-prazo', RelatoriosController.osPrazo);
  *         $ref: '#/components/responses/AcessoRestritoAdmin'
  */
 relatoriosRoutes.get('/carga-prestadores', RelatoriosController.cargaPrestadores);
+
+/**
+ * @swagger
+ * /relatorios/comparativo:
+ *   get:
+ *     summary: "Relatório comparativo: mês a mês ou ano a ano"
+ *     description: |
+ *       Compara os principais indicadores de um período com o período imediatamente anterior.
+ *
+ *       - `periodo=mes&referencia=2026-10` compara **outubro/2026** com **setembro/2026**.
+ *       - `periodo=ano&referencia=2026` compara **2026** com **2025**.
+ *       - Sem `referencia`, usa o mês (ou ano) atual.
+ *
+ *       Para cada indicador a resposta traz o valor atual, o anterior, a diferença, a variação em % e a
+ *       `avaliacao` (`melhorou`, `piorou` ou `neutra`). A avaliação considera o sentido do indicador:
+ *       mais resoluções é bom; mais tempo de resolução é ruim. Ocorrências registradas e O.S. criadas são
+ *       `neutro` (mostram volume, não qualidade).
+ *
+ *       Também compara as ocorrências registradas em cada categoria.
+ *
+ *       **Formatos**
+ *       - `formato=json` (padrão): dados para o frontend.
+ *       - `formato=pdf`: arquivo PDF pronto para baixar, com cards do que melhorou e piorou, tabela dos
+ *         indicadores, tabela por categoria e gráficos de barras (período atual × anterior).
+ *         No Swagger, use "Try it out" e clique em **Download file**.
+ *     tags: [Relatórios]
+ *     security:
+ *       - bearerAuth: []
+ *     parameters:
+ *       - in: query
+ *         name: periodo
+ *         schema:
+ *           type: string
+ *           enum: [mes, ano]
+ *           default: mes
+ *         description: Tipo de comparação
+ *       - in: query
+ *         name: referencia
+ *         schema:
+ *           type: string
+ *         examples:
+ *           mes:
+ *             value: "2026-10"
+ *             summary: Outubro de 2026 (periodo=mes)
+ *           ano:
+ *             value: "2026"
+ *             summary: Ano de 2026 (periodo=ano)
+ *         description: Período analisado. `YYYY-MM` para mês ou `YYYY` para ano. Padrão é o período atual.
+ *       - in: query
+ *         name: formato
+ *         schema:
+ *           type: string
+ *           enum: [json, pdf]
+ *           default: json
+ *         description: "`json` para dados ou `pdf` para baixar o arquivo"
+ *     responses:
+ *       200:
+ *         description: Comparativo entre os dois períodos
+ *         content:
+ *           application/json:
+ *             schema:
+ *               type: object
+ *               properties:
+ *                 success:
+ *                   type: boolean
+ *                 periodo:
+ *                   type: string
+ *                   enum: [mes, ano]
+ *                 atual:
+ *                   $ref: '#/components/schemas/PeriodoRelatorio'
+ *                 anterior:
+ *                   $ref: '#/components/schemas/PeriodoRelatorio'
+ *                 resumo:
+ *                   type: object
+ *                   properties:
+ *                     melhoraram:
+ *                       type: array
+ *                       items:
+ *                         type: string
+ *                       example: ["Ocorrências resolvidas", "Ordens de serviço concluídas"]
+ *                     pioraram:
+ *                       type: array
+ *                       items:
+ *                         type: string
+ *                       example: ["Tempo médio de resolução"]
+ *                 indicadores:
+ *                   type: array
+ *                   items:
+ *                     $ref: '#/components/schemas/IndicadorComparativo'
+ *                 categorias:
+ *                   type: array
+ *                   description: Ocorrências registradas por categoria nos dois períodos
+ *                   items:
+ *                     allOf:
+ *                       - type: object
+ *                         properties:
+ *                           categoriaid:
+ *                             type: integer
+ *                           categoria:
+ *                             type: string
+ *                       - $ref: '#/components/schemas/Comparacao'
+ *             example:
+ *               success: true
+ *               periodo: mes
+ *               atual: { referencia: "2026-10", rotulo: "outubro/2026", inicio: "2026-10-01", fim: "2026-10-31" }
+ *               anterior: { referencia: "2026-09", rotulo: "setembro/2026", inicio: "2026-09-01", fim: "2026-09-30" }
+ *               resumo: { melhoraram: ["Ocorrências resolvidas"], pioraram: [] }
+ *               indicadores:
+ *                 - indicador: ocorrencias_resolvidas
+ *                   titulo: Ocorrências resolvidas
+ *                   unidade: quantidade
+ *                   sentido: maior_melhor
+ *                   atual: 2
+ *                   anterior: 1
+ *                   diferenca: 1
+ *                   variacao_pct: 100
+ *                   tendencia: subiu
+ *                   avaliacao: melhorou
+ *               categorias:
+ *                 - categoriaid: 1
+ *                   categoria: Buraco na via
+ *                   atual: 3
+ *                   anterior: 0
+ *                   diferenca: 3
+ *                   variacao_pct: null
+ *                   tendencia: subiu
+ *                   avaliacao: neutra
+ *           application/pdf:
+ *             schema:
+ *               type: string
+ *               format: binary
+ *               description: Arquivo PDF (quando formato=pdf), enviado como anexo relatorio-comparativo-REFERENCIA.pdf
+ *       400:
+ *         $ref: '#/components/responses/RelatorioErroValidacao'
+ *       403:
+ *         $ref: '#/components/responses/AcessoRestritoAdmin'
+ */
+relatoriosRoutes.get('/comparativo', RelatoriosGerenciaisController.comparativo);
+
+/**
+ * @swagger
+ * /relatorios/inteligente:
+ *   get:
+ *     summary: "Relatório inteligente: índice de eficiência, destaques automáticos e gráficos"
+ *     description: |
+ *       Analisa os últimos `dias` (padrão 30) e entrega:
+ *
+ *       1. **Índice de eficiência (0 a 100)**: média ponderada de três notas:
+ *          cumprimento de prazo (40%), capacidade de resposta (30%) e fila em dia (30%).
+ *          Classificação: Ótimo (≥ 80), Bom (≥ 60), Atenção (≥ 40) ou Crítico.
+ *       2. **Destaques automáticos**: frases geradas por regras, ordenadas por gravidade
+ *          (`alerta`, `atencao`, `positivo`, `info`). Exemplos: ocorrências com prazo vencido,
+ *          categorias sem prestador, categoria em alta em relação ao período anterior,
+ *          atendimento mais rápido ou mais lento, prestador sobrecarregado e dia de maior demanda.
+ *       3. **Equipe que atuou nos casos**: administradores que validaram ocorrências e prestadores
+ *          que receberam ou concluíram O.S. no período, com as categorias em que atuam e o tempo médio.
+ *       4. **Dados para gráficos**: evolução diária, categorias, status, bairros,
+ *          dias da semana e carga dos prestadores.
+ *
+ *       **Formatos**
+ *       - `formato=json` (padrão): dados para o frontend montar o painel.
+ *       - `formato=pdf`: arquivo PDF pronto para baixar (A4, com cards, destaques, equipe e gráficos).
+ *         Gerado com PDFKit, sem navegador, por isso é leve no servidor.
+ *       - `formato=html`: página com gráficos interativos (Chart.js), ideal para apresentação ao vivo.
+ *
+ *       Como a rota exige o token, o frontend busca o PDF ou o HTML com `fetch` (enviando
+ *       `Authorization: Bearer`) e baixa ou exibe o resultado (`blob` para o PDF, `iframe srcdoc` para o HTML).
+ *       No Swagger, use "Try it out" com `formato=pdf` e clique em **Download file**.
+ *     tags: [Relatórios]
+ *     security:
+ *       - bearerAuth: []
+ *     parameters:
+ *       - in: query
+ *         name: dias
+ *         schema:
+ *           type: integer
+ *           default: 30
+ *           minimum: 7
+ *           maximum: 365
+ *         description: Quantidade de dias analisados (até hoje). O período anterior de mesmo tamanho é usado para as comparações.
+ *       - in: query
+ *         name: formato
+ *         schema:
+ *           type: string
+ *           enum: [json, pdf, html]
+ *           default: json
+ *         description: "`json` para dados, `pdf` para baixar o arquivo ou `html` para a página com gráficos"
+ *     responses:
+ *       200:
+ *         description: Relatório inteligente
+ *         content:
+ *           application/json:
+ *             schema:
+ *               type: object
+ *               properties:
+ *                 success:
+ *                   type: boolean
+ *                 periodo:
+ *                   type: object
+ *                   properties:
+ *                     dias:
+ *                       type: integer
+ *                       example: 30
+ *                     inicio:
+ *                       type: string
+ *                       format: date
+ *                     fim:
+ *                       type: string
+ *                       format: date
+ *                 indice_eficiencia:
+ *                   type: object
+ *                   properties:
+ *                     valor:
+ *                       type: integer
+ *                       example: 72
+ *                     classificacao:
+ *                       type: string
+ *                       enum: ['Ótimo', 'Bom', 'Atenção', 'Crítico']
+ *                     composicao:
+ *                       type: array
+ *                       items:
+ *                         type: object
+ *                         properties:
+ *                           criterio:
+ *                             type: string
+ *                             example: Cumprimento de prazo
+ *                           peso:
+ *                             type: integer
+ *                             example: 40
+ *                           nota:
+ *                             type: number
+ *                             example: 85.5
+ *                 resumo:
+ *                   type: object
+ *                   properties:
+ *                     ocorrencias_registradas:
+ *                       type: integer
+ *                     ocorrencias_resolvidas:
+ *                       type: integer
+ *                     percentual_no_prazo:
+ *                       type: number
+ *                       nullable: true
+ *                     tempo_medio_resolucao_horas:
+ *                       type: number
+ *                       nullable: true
+ *                     os_criadas:
+ *                       type: integer
+ *                     os_concluidas:
+ *                       type: integer
+ *                     em_aberto_agora:
+ *                       type: integer
+ *                     atrasadas_agora:
+ *                       type: integer
+ *                     os_sem_prestador:
+ *                       type: integer
+ *                 destaques:
+ *                   type: array
+ *                   items:
+ *                     $ref: '#/components/schemas/Destaque'
+ *                 equipe:
+ *                   type: object
+ *                   description: Quem atuou nos casos do período
+ *                   properties:
+ *                     administradores:
+ *                       type: array
+ *                       items:
+ *                         type: object
+ *                         properties:
+ *                           usuarioid:
+ *                             type: integer
+ *                           nome:
+ *                             type: string
+ *                           cargo:
+ *                             type: string
+ *                           ocorrencias_validadas:
+ *                             type: integer
+ *                             example: 10
+ *                     prestadores:
+ *                       type: array
+ *                       items:
+ *                         type: object
+ *                         properties:
+ *                           usuarioid:
+ *                             type: integer
+ *                           nome:
+ *                             type: string
+ *                           cargo:
+ *                             type: string
+ *                           categorias:
+ *                             type: array
+ *                             items:
+ *                               type: string
+ *                             example: ["Iluminação"]
+ *                           os_recebidas:
+ *                             type: integer
+ *                             description: O.S. vinculadas ao prestador no período
+ *                           os_concluidas:
+ *                             type: integer
+ *                             description: O.S. concluídas no período
+ *                           os_em_aberto:
+ *                             type: integer
+ *                             description: O.S. em aberto hoje
+ *                           tempo_medio_horas:
+ *                             type: number
+ *                             nullable: true
+ *                             description: Tempo médio entre o vínculo e a conclusão
+ *                 graficos:
+ *                   type: object
+ *                   properties:
+ *                     evolucao_diaria:
+ *                       type: array
+ *                       description: Gráfico de linhas
+ *                       items:
+ *                         type: object
+ *                         properties:
+ *                           data:
+ *                             type: string
+ *                             format: date
+ *                           abertas:
+ *                             type: integer
+ *                           resolvidas:
+ *                             type: integer
+ *                     por_categoria:
+ *                       type: array
+ *                       description: Gráfico de rosca
+ *                       items:
+ *                         type: object
+ *                         properties:
+ *                           categoria:
+ *                             type: string
+ *                           total:
+ *                             type: integer
+ *                     por_status:
+ *                       type: array
+ *                       description: Gráfico de pizza
+ *                       items:
+ *                         type: object
+ *                         properties:
+ *                           status:
+ *                             type: string
+ *                           total:
+ *                             type: integer
+ *                     top_bairros:
+ *                       type: array
+ *                       description: Barras horizontais (5 bairros com mais ocorrências)
+ *                       items:
+ *                         type: object
+ *                         properties:
+ *                           bairro:
+ *                             type: string
+ *                           total:
+ *                             type: integer
+ *                     por_dia_da_semana:
+ *                       type: array
+ *                       description: Barras (segunda a domingo)
+ *                       items:
+ *                         type: object
+ *                         properties:
+ *                           dia:
+ *                             type: string
+ *                             example: Segunda
+ *                           total:
+ *                             type: integer
+ *                     carga_prestadores:
+ *                       type: array
+ *                       description: Barras agrupadas
+ *                       items:
+ *                         type: object
+ *                         properties:
+ *                           nome:
+ *                             type: string
+ *                           os_em_aberto:
+ *                             type: integer
+ *                           os_concluidas:
+ *                             type: integer
+ *           application/pdf:
+ *             schema:
+ *               type: string
+ *               format: binary
+ *               description: Arquivo PDF (quando formato=pdf), enviado como anexo relatorio-inteligente-AAAA-MM-DD.pdf
+ *           text/html:
+ *             schema:
+ *               type: string
+ *               description: Página HTML completa com os gráficos (quando formato=html)
+ *       400:
+ *         $ref: '#/components/responses/RelatorioErroValidacao'
+ *       403:
+ *         $ref: '#/components/responses/AcessoRestritoAdmin'
+ */
+relatoriosRoutes.get('/inteligente', RelatoriosGerenciaisController.inteligente);
 
 module.exports = relatoriosRoutes;

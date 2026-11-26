@@ -106,6 +106,54 @@ const options = {
             },
           },
         },
+        PeriodoRelatorio: {
+          type: 'object',
+          properties: {
+            referencia: { type: 'string', example: '2026-10' },
+            rotulo: { type: 'string', example: 'outubro/2026' },
+            inicio: { type: 'string', format: 'date', example: '2026-10-01' },
+            fim: { type: 'string', format: 'date', example: '2026-10-31' },
+          },
+        },
+        Comparacao: {
+          type: 'object',
+          description: 'Comparação de um valor entre o período atual e o anterior',
+          properties: {
+            atual: { type: 'number', nullable: true, example: 6 },
+            anterior: { type: 'number', nullable: true, example: 1 },
+            diferenca: { type: 'number', nullable: true, example: 5 },
+            variacao_pct: { type: 'number', nullable: true, description: 'null quando o valor anterior é 0', example: 500 },
+            tendencia: { type: 'string', enum: ['subiu', 'caiu', 'estavel'] },
+            avaliacao: { type: 'string', enum: ['melhorou', 'piorou', 'neutra'] },
+          },
+        },
+        IndicadorComparativo: {
+          allOf: [
+            {
+              type: 'object',
+              properties: {
+                indicador: {
+                  type: 'string',
+                  enum: ['ocorrencias_registradas', 'ocorrencias_resolvidas', 'ocorrencias_canceladas', 'percentual_no_prazo',
+                    'tempo_medio_resolucao_horas', 'os_criadas', 'os_concluidas', 'novos_cidadaos'],
+                },
+                titulo: { type: 'string', example: 'Ocorrências resolvidas' },
+                unidade: { type: 'string', enum: ['quantidade', 'percentual', 'horas'] },
+                sentido: { type: 'string', enum: ['maior_melhor', 'menor_melhor', 'neutro'] },
+              },
+            },
+            { $ref: '#/components/schemas/Comparacao' },
+          ],
+        },
+        Destaque: {
+          type: 'object',
+          description: 'Frase gerada automaticamente a partir dos dados',
+          properties: {
+            tipo: { type: 'string', enum: ['alerta', 'atencao', 'positivo', 'info'] },
+            titulo: { type: 'string', example: '13 ocorrência(s) com prazo vencido' },
+            mensagem: { type: 'string', example: 'São 100% das ocorrências em aberto. A mais antiga está atrasada há 164 dia(s).' },
+          },
+        },
       },
       parameters: {
         FiltroDataInicio: {

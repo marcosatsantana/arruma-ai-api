@@ -41,10 +41,29 @@ const cargaSchema = z.object({
   categoriaid: idOpcional
 });
 
+// Comparativo: periodo=mes usa referencia 'YYYY-MM'; periodo=ano usa 'YYYY'.
+// Sem referencia, usa o mês/ano atual (preenchido no controller).
+const comparativoSchema = z.object({
+  periodo: z.enum(['mes', 'ano'], { message: "periodo deve ser 'mes' ou 'ano'" }).default('mes'),
+  referencia: z.string().trim().optional(),
+  formato: z.enum(['json', 'pdf'], { message: "formato deve ser 'json' ou 'pdf'" }).default('json')
+}).refine(f => !f.referencia || (f.periodo === 'mes'
+  ? /^\d{4}-(0[1-9]|1[0-2])$/.test(f.referencia)
+  : /^\d{4}$/.test(f.referencia)), {
+  message: "referencia deve ser 'YYYY-MM' para periodo=mes ou 'YYYY' para periodo=ano"
+});
+
+const inteligenteSchema = z.object({
+  dias: z.coerce.number().int().min(7, "dias deve ser entre 7 e 365").max(365, "dias deve ser entre 7 e 365").default(30),
+  formato: z.enum(['json', 'html', 'pdf'], { message: "formato deve ser 'json', 'html' ou 'pdf'" }).default('json')
+});
+
 module.exports = {
   filtrosSchema,
   kpisSchema,
   semanasSchema,
   osPrazoSchema,
-  cargaSchema
+  cargaSchema,
+  comparativoSchema,
+  inteligenteSchema
 };
